@@ -255,6 +255,12 @@ class DocsFetchTest(unittest.TestCase):
         r = b.get(self.base + "/c/header-wins")      # header charset wins over <meta>
         self.assertNotIn("déjà", r.text())
 
+    def test_meta_charset_that_cannot_be_right_keeps_utf8(self):
+        page = '<html><head><meta charset="%s"></head><p>d\u00e9j\u00e0 vu</p></html>'
+        for name, bom in (("utf-16", b""), ("UTF-16LE", b""), ("idna", b""), ("iso-8859-1", b"\xef\xbb\xbf")):
+            r = df.Resp("http://x/", 200, {"content-type": "text/html"}, bom + (page % name).encode("utf-8"))
+            self.assertIn("d\u00e9j\u00e0 vu", r.text(), name)
+
     def test_crawl_depth_robots_and_html_cleanup(self):
         rc, _, idx, _, dest = self.run_main("d2", ["--url", self.base + "/d/", "--depth", "2"])
         oks = sorted(u for u, i in idx.items() if i["status"] == "ok")

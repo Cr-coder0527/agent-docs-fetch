@@ -96,9 +96,12 @@ class Resp:
             head = self.body[:1024].decode("ascii", errors="ignore")
             m = (re.search(r"<meta[^>]+charset\s*=\s*[\"']?([\w-]+)", head, re.I)
                  or re.search(r"<meta[^>]+content\s*=\s*[\"'][^\"']*charset=([\w-]+)", head, re.I))
+            # A <meta> readable as ASCII cannot be UTF-16, and a UTF-8 BOM beats it (as in the HTML standard).
+            if m and (m.group(1).lower().startswith("utf-16") or self.body.startswith(b"\xef\xbb\xbf")):
+                m = None
         try:
             return self.body.decode(m.group(1) if m else "utf-8", errors="replace")
-        except LookupError:
+        except (LookupError, UnicodeError):  # unknown name, or a codec that is not for pages (idna)
             return self.body.decode("utf-8", errors="replace")
 
     def is_text(self):
