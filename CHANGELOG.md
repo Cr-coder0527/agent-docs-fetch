@@ -6,11 +6,18 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-27
+
 ### Added
 - `skills/fetch-docs`: the tool as an agent skill (`npx skills add Marcello00921/agent-docs-fetch`),
   with its own copy of the script. A test fails if the copy and `docs_fetch.py` differ.
 
 ### Fixed
+- Pages that exist but answer 404 or 500 when Markdown is asked for came out as failed. They are now asked
+  for once more with a browser's `Accept`; after 3 such retries without a hit on a host, it stops. On
+  27 Dec 2026, 13 real addresses of this kind on 4 sites went from 0 to 13 downloaded, and
+  `--url https://docs.temporal.io/develop/go/ --prefix /develop/go/` went from 1 page to 56, because the
+  section's `llms.txt` is one of them.
 - `--split-tokens` crashed on Python 3.8 (`str.removeprefix` needs 3.9), although 3.8 is supported.
   CI now also runs the suite on 3.8.
 - README: exit code 0 means that no page failed, not that every page was downloaded (`robots.txt` can

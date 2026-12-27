@@ -54,7 +54,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 
-__version__ = "0.1.5"
+__version__ = "0.1.6"
 
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
       "Chrome/129.0.0.0 Safari/537.36")
@@ -63,6 +63,7 @@ CHARS_PER_TOKEN = 4                     # rough for English prose; code and non-
 PART_HEAD_ROOM = 250                    # chars kept free for the "<!-- part i/N ... -->" line
 MIN_SPLIT_TOKENS = 200
 ACCEPT_PAGE = "text/markdown, text/plain;q=0.9, text/html;q=0.8, */*;q=0.5"
+ACCEPT_BROWSER = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 GITHUB_API = "https://api.github.com"
 GITHUB_RAW = "https://raw.githubusercontent.com"
 SKIP_EXT = {"png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "ico", "css", "js", "mjs", "map", "woff",
@@ -126,6 +127,7 @@ class Fetcher:
         self.pause = {}                      # host -> monotonic time to wait until (429)
         self.robots = {}                     # "scheme://host" -> RobotFileParser | None
         self.md_suffix = {}                  # host -> [hits, misses]
+        self.as_browser = {}                 # host -> [hits, misses] of the second try in get_md_first
         self.requests = 0
         self.token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
 
@@ -183,6 +185,28 @@ class Fetcher:
                 time.sleep(wait)
         return r
 
+    def get_md_first(self, url, accept, retries=None):
+        """get() that asks for Markdown and, when the server answers that with an error, asks once more the
+        way a browser does. Some hosts rewrite a Markdown request to `<path>.md` and return 404 or 500 for
+        pages that exist (docs.temporal.io/develop/go/llms.txt, Dec 2026). After 3 second tries without a
+        hit, the host is taken at its word."""
+        r = self.get(url, accept=accept, retries=retries)
+        if r.ok or r.status is None or r.status == 429:
+            return r
+        host = urllib.parse.urlsplit(url).netloc.lower()
+        with self.lock:
+            hits, misses = self.as_browser.get(host, [0, 0])
+        if not hits and misses >= 3:
+            return r
+        r2 = self.get(url, accept=ACCEPT_BROWSER, retries=1)
+        with self.lock:
+            self.as_browser.setdefault(host, [0, 0])[0 if r2.ok else 1] += 1
+        r2.attempts += r.attempts
+        if r2.ok:
+            return r2
+        r.attempts = r2.attempts
+        return r
+
     # robots.txt: read once per host, before each batch
     def prepare_robots(self, urls):
         if not self.robots_on:
@@ -233,13 +257,13 @@ class Fetcher:
         host = urllib.parse.urlsplit(url).netloc.lower()
         path = urllib.parse.urlsplit(url).path.lower()
         if path.endswith((".md", ".markdown", ".txt", ".mdx")):
-            r = self.get(url, accept="text/markdown, text/plain;q=0.9, */*;q=0.5")
+            r = self.get_md_first(url, "text/markdown, text/plain;q=0.9, */*;q=0.5")
             if r.ok and r.ctype != "text/html":
                 return _from_markdown(url, r, "md")
             if r.ok:
                 return _from_html(url, r, "html")
             return _failure(url, r)
-        r = self.get(url, accept=ACCEPT_PAGE)
+        r = self.get_md_first(url, ACCEPT_PAGE)
         if not r.ok:
             return _failure(url, r)
         if r.is_text():
@@ -715,7 +739,7 @@ def discover(b, seed, prefix, log):
     meta = {"index": "", "index_text": "", "sitemap_lastmod": {}}
     for name in ("llms.txt", "llms-full.txt"):
         cand = [origin + d + name for d in dirs]
-        resps = b.pool_map(lambda u: b.get(u, accept="text/markdown, text/plain;q=0.9", retries=2), cand)
+        resps = b.pool_map(lambda u: b.get_md_first(u, "text/markdown, text/plain;q=0.9", retries=2), cand)
         hit = next(((u, r) for u, r in zip(cand, resps) if r.is_text()), None)
         if hit:
             u, r = hit

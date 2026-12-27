@@ -125,6 +125,13 @@ class H(BaseHTTPRequestHandler):
             if "text/markdown" in (self.headers.get("Accept") or ""):
                 return self.send(200, "# Negotiated\n\nmarkdown through Accept\n", MD)
             return self.send(200, html("Negotiated HTML", "html"))
+        if path.startswith("/t/"):           # exists for a browser; 404 or 500 when Markdown is asked for
+            if "text/markdown" in (self.headers.get("Accept") or ""):
+                return self.send(500 if path == "/t/five" else 404, "no .md here", "text/plain")
+            if path == "/t/sec/llms.txt":
+                return self.send(200, "# Section\n\n- [One](%s/t/sec/one)\n" % base, "text/plain; charset=utf-8")
+            if path in ("/t/sec/", "/t/sec/one", "/t/four", "/t/five"):
+                return self.send(200, html("Browser only", "text of %s" % path))
         if path == "/gh-api/repos/o/r":
             return self.send(200, json.dumps({"full_name": "o/r", "default_branch": "main", "description": "test repo",
                                               "license": {"name": "MIT License", "spdx_id": "MIT"},
@@ -194,8 +201,8 @@ class DocsFetchTest(unittest.TestCase):
         self.assertLess(secs, N * DELAY * 0.6 + 1.0)
         self.assertTrue(self.retried_429(idx), idx.get("/a/limit.md"))
         broken, gone = idx["/a/broken.md"], idx["/a/gone.md"]
-        self.assertEqual((broken["status"], broken["http"], STATE["hits"]["/a/broken.md"]), ("failed", 500, 4))
-        self.assertEqual((gone["status"], STATE["hits"]["/a/gone.md"]), ("failed", 1))
+        self.assertEqual((broken["status"], broken["http"], STATE["hits"]["/a/broken.md"]), ("failed", 500, 5))
+        self.assertEqual((gone["status"], STATE["hits"]["/a/gone.md"]), ("failed", 2))
         self.assertEqual(rc, 1)
         self.assertRegex(lines[-1], r"^\d+ pages, 2 failed \(.*broken\.md.*gone\.md.*\), [\d,]+ chars, [\d.]+ seconds$")
         with open(os.path.join(dest, idx["/a/p1.md"]["file"]), encoding="utf-8") as f:
@@ -313,7 +320,35 @@ class DocsFetchTest(unittest.TestCase):
         finally:
             df._join = guarded
 
+    def browser_only(self, name, fetcher_class=df.Fetcher):
+        lst = os.path.join(self.tmp, name + ".txt")
+        with open(lst, "w", encoding="utf-8") as f:
+            f.write("%s/t/four\n%s/t/five\n%s/t/none\n" % (self.base, self.base, self.base))
+        _, _, idx, _, _ = self.run_main(name, ["--list", lst], fetcher_class)
+        return {p: (i["status"], i.get("http")) for p, i in idx.items()}
+
+    def test_page_refused_as_markdown_is_asked_again_as_a_browser(self):
+        self.assertEqual(self.browser_only("t1"), {"/t/four": ("ok", 200), "/t/five": ("ok", 200),
+                                                   "/t/none": ("failed", 404)})
+
+    def test_section_llms_txt_refused_as_markdown_is_still_found(self):
+        rc, _, idx, _, _ = self.run_main("t2", ["--url", self.base + "/t/sec/", "--prefix", "/t/sec/"])
+        self.assertEqual((rc, sorted(idx)), (0, ["/t/sec/", "/t/sec/one"]))
+
+    def test_second_try_stops_after_three_misses(self):
+        b = df.Fetcher(connections=1, backoff=0.0)
+        STATE["hits"].clear()
+        for i in range(6):
+            self.assertEqual(b.page("%s/t/gone%d" % (self.base, i))["status"], "failed")
+        self.assertEqual([STATE["hits"]["/t/gone%d" % i] for i in range(6)], [2, 2, 2, 1, 1, 1])
+
     # ── negative controls: break one behavior, the same check must catch it ──
+    def test_negative_control_no_second_try(self):
+        class MarkdownOnly(df.Fetcher):
+            def get_md_first(self, url, accept, retries=None):
+                return self.get(url, accept=accept, retries=retries)
+        self.assertEqual(self.browser_only("t3", MarkdownOnly)["/t/four"], ("failed", 404))
+
     def test_negative_control_no_retry(self):
         class NoRetry(df.Fetcher):
             def should_retry(self, status):

@@ -183,6 +183,8 @@ window is 200 k.
 
 For each page it takes **Markdown when the site offers it**: a `.md` URL, `Accept: text/markdown`,
 or the `.md` suffix many doc hosts serve. After 3 misses on a host it stops trying `.md`.
+Some sites answer 404 to a Markdown request for a page that opens in a browser (on 27 Dec 2026,
+`docs.temporal.io/develop/go/llms.txt`): such a page is asked for once more the way a browser does.
 Otherwise the HTML becomes text from `<article>`/`<main>`: scripts, styles, nav and footer are
 dropped, and so are sidebars and bars marked with ARIA roles (`navigation`, `search`, `contentinfo`,
 as Sphinx themes do) and the "link to this heading" anchors (`¶`); images keep their alt text, code
@@ -223,12 +225,12 @@ pip install -e ".[test]"
 python -m pytest -q
 ```
 
-The suite runs against a local fake HTTP server, with no network, in about 8 seconds. It covers
+The suite runs against a local fake HTTP server, with no network, in about 10 seconds. It covers
 `llms.txt`, prefix scoping, parallelism (peak connections and wall time), 429 retry, 500 and 404,
 exit codes and the summary line, front matter, HTML cleanup, crawl depth, `robots.txt`, sitemap
-`lastmod`, the start-page-only sitemap, `Accept: text/markdown`, repo mode, `--split-tokens`
+`lastmod`, the start-page-only sitemap, `Accept: text/markdown` and pages that refuse it, repo mode, `--split-tokens`
 (every part within the limit, no text lost, stale parts removed) and usage errors.
-Negative controls turn off retry, parallelism and `robots.txt` and confirm the same checks catch
+Negative controls turn off retry, the browser retry, parallelism and `robots.txt` and confirm the same checks catch
 it. CI runs it on Linux, Windows and macOS.
 
 ## Contributing
