@@ -6,6 +6,9 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- HTML ordered lists keep their step numbers, including nested lists and custom start values.
+
 ## [0.1.7] - 2026-12-28
 
 ### Added
